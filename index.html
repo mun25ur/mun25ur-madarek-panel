@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>لوحة مدارك</title>
+<style>
+:root{color-scheme:light dark}
+body{font-family:system-ui,sans-serif;max-width:36rem;margin:auto;padding:1rem}
+input,textarea,button{box-sizing:border-box;width:100%;font:inherit;padding:.7rem;margin:.3rem 0 .8rem}
+button{font-weight:700;cursor:pointer}
+</style>
+<h1>لوحة مدارك</h1>
+<details id="setup"><summary>الإعداد (مرة واحدة)</summary>
+<input id="key" type="password" placeholder="مفتاح GitHub: صلاحية Issues لهذا المستودع فقط"></details>
+<input id="t" placeholder="عنوان القصة">
+<textarea id="s" rows="10" placeholder="نص القصة (30 كلمة على الأقل)"></textarea>
+<input id="k" dir="ltr" placeholder="old ship, stormy sea">
+<textarea id="r" rows="2" placeholder="المصادر (اختياري)"></textarea>
+<button id="go">أضف إلى الطابور</button>
+<p id="msg" role="status"></p>
+<h2>الطابور</h2><ul id="q"></ul>
+<script>
+const API="https://api.github.com/repos/mun25ur/madarek-video-engine/issues";
+const $=id=>document.getElementById(id);
+try{$("key").value=localStorage.getItem("madarekKey")||""}catch(e){}
+$("setup").open=!$("key").value;
+function call(url,opt={}){
+  return fetch(url,{...opt,cache:"no-store",headers:{Authorization:"Bearer "+$("key").value.trim(),Accept:"application/vnd.github+json"}})
+    .then(r=>{if(!r.ok)throw new Error(r.status);return r.json()});
+}
+async function list(){
+  if(!$("key").value)return;
+  try{
+    const items=await call(API+"?state=open&per_page=100&direction=asc");
+    $("q").replaceChildren(...items.filter(i=>i.title.startsWith("[قصة]")).map(i=>{
+      const li=document.createElement("li");
+      li.textContent=i.title.slice(5).trim()+(i.labels.some(l=>l.name==="failed")?" (فشلت)":"");
+      return li}));
+  }catch(e){$("msg").textContent="تعذر قراءة الطابور ("+e.message+")"}
+}
+$("key").onchange=()=>{try{localStorage.setItem("madarekKey",$("key").value.trim())}catch(e){}list()};
+$("go").onclick=async()=>{
+  const t=$("t").value.trim(),s=$("s").value.trim();
+  if(!$("key").value||!t||s.split(/\s+/).length<30){$("msg").textContent="أدخل المفتاح والعنوان وقصة من 30 كلمة على الأقل";return}
+  $("go").disabled=true;
+  const body="### نص القصة\n\n"+s+"\n\n### كلمات البحث بالإنجليزية\n\n"+$("k").value.trim()+"\n\n### المصادر\n\n"+$("r").value.trim();
+  try{
+    await call(API,{method:"POST",body:JSON.stringify({title:"[قصة] "+t,body})});
+    ["t","s","k","r"].forEach(i=>$(i).value="");
+    $("msg").textContent="أضيفت القصة إلى الطابور";list();
+  }catch(e){$("msg").textContent="لم تُضف القصة ("+e.message+")، تحقق من المفتاح"}
+  $("go").disabled=false;
+};
+list();
+</script>
+</html>
