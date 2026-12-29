@@ -3,19 +3,27 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>لوحة مدارك</title>
 <style>
-:root{color-scheme:light dark}
-body{font-family:system-ui,sans-serif;max-width:36rem;margin:auto;padding:1rem}
+:root{color-scheme:dark}
+input,textarea{background:#17213a;color:#fff;border:1px solid #3b4a72;border-radius:10px}
+button{background:#d9ab4e;color:#14100a;border:0;border-radius:10px}
+h1,h2,a{color:#e8bd62}#now{background:#c8473a;color:#fff}
+body{background:#0d1324;color:#f4ead2;font-family:system-ui,sans-serif;max-width:36rem;margin:auto;padding:1rem}
 input,textarea,button{box-sizing:border-box;width:100%;font:inherit;padding:.7rem;margin:.3rem 0 .8rem}
 button{font-weight:700;cursor:pointer}
 </style>
 <h1>لوحة مدارك</h1>
 <details id="setup"><summary>الإعداد (مرة واحدة)</summary>
-<input id="key" type="password" placeholder="مفتاح GitHub: صلاحية Issues لهذا المستودع فقط"></details>
+<input id="key" type="password" placeholder="مفتاح GitHub: Issues (و Contents لرفع الصور)"></details>
+<button id="hot" type="button">مواضيع رائجة على ويكيبيديا العربية</button><div id="ideas"></div>
 <input id="t" placeholder="عنوان القصة">
 <textarea id="s" rows="10" placeholder="نص القصة (30 كلمة على الأقل)"></textarea>
 <input id="k" dir="ltr" placeholder="old ship, stormy sea">
 <textarea id="r" rows="2" placeholder="المصادر (اختياري)"></textarea>
+<label>صورك أو مقاطعك (مشهد لكل ملف، بترتيب الاسم)<input id="files" type="file" multiple accept=".jpg,.jpeg,.png,.webp,.mp4"></label>
+<label>تسجيلك الصوتي للقصة (اختياري)<input id="voice" type="file" accept="audio/*"></label>
+<label>موسيقى تملك حق استخدامها (اختياري)<input id="music" type="file" accept="audio/*"></label>
 <button id="go">أضف إلى الطابور</button>
+<button id="now">انشر الآن</button>
 <p id="msg" role="status"></p>
 <h2>الطابور</h2><ul id="q"></ul>
 <script>
@@ -31,24 +39,53 @@ async function list(){
   if(!$("key").value)return;
   try{
     const items=await call(API+"?state=open&per_page=100&direction=asc");
-    $("q").replaceChildren(...items.filter(i=>i.title.startsWith("[قصة]")).map(i=>{
+    $("q").replaceChildren(...items.filter(i=>/^\[(قصة|الآن)\]/.test(i.title)).map(i=>{
       const li=document.createElement("li");
-      li.textContent=i.title.slice(5).trim()+(i.labels.some(l=>l.name==="failed")?" (فشلت)":"");
+      li.textContent=i.title.replace(/^\[.*?\]/,"").trim()+(i.labels.some(l=>l.name==="failed")?" (فشلت)":i.labels.some(l=>l.name==="processing")?" (قيد الإنتاج)":" (بالانتظار)");
       return li}));
   }catch(e){$("msg").textContent="تعذر قراءة الطابور ("+e.message+")"}
 }
 $("key").onchange=()=>{try{localStorage.setItem("madarekKey",$("key").value.trim())}catch(e){}list()};
-$("go").onclick=async()=>{
+const REPO=API.replace("/issues","");
+async function upload(files){
+  const extra=["voice","music"].filter(k=>$(k).files.length);
+  if(!files.length&&!extra.length)return "";
+  try{await call(REPO+"/git/ref/heads/media")}catch(e){
+    const m=await call(REPO+"/git/ref/heads/main");
+    await call(REPO+"/git/refs",{method:"POST",body:JSON.stringify({ref:"refs/heads/media",sha:m.object.sha})})}
+  const id=String(Date.now()),list=[...files].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
+  const jobs=list.map((f,n)=>[f,"scene-"+String(n+1).padStart(2,"0")]).concat(extra.map(k=>[$(k).files[0],k]));
+  for(const [n,[f,stem]] of jobs.entries()){
+    if(f.size>20e6)throw new Error("ملف أكبر من 20MB");
+    $("msg").textContent="رفع "+(n+1)+" من "+jobs.length;
+    const data=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(",")[1]);r.onerror=no;r.readAsDataURL(f)});
+    await call(REPO+"/contents/media/"+id+"/"+stem+"."+f.name.split(".").pop().toLowerCase(),{method:"PUT",body:JSON.stringify({message:"media "+id,branch:"media",content:data})});
+  }
+  return id;
+}
+async function send(now){
   const t=$("t").value.trim(),s=$("s").value.trim();
   if(!$("key").value||!t||s.split(/\s+/).length<30){$("msg").textContent="أدخل المفتاح والعنوان وقصة من 30 كلمة على الأقل";return}
-  $("go").disabled=true;
-  const body="### نص القصة\n\n"+s+"\n\n### كلمات البحث بالإنجليزية\n\n"+$("k").value.trim()+"\n\n### المصادر\n\n"+$("r").value.trim();
+  if(now&&!confirm("سيُنشر الفيديو في قناتك دون مراجعة. متابعة؟"))return;
+  $("go").disabled=$("now").disabled=true;
   try{
-    await call(API,{method:"POST",body:JSON.stringify({title:"[قصة] "+t,body})});
-    ["t","s","k","r"].forEach(i=>$(i).value="");
-    $("msg").textContent="أضيفت القصة إلى الطابور";list();
-  }catch(e){$("msg").textContent="لم تُضف القصة ("+e.message+")، تحقق من المفتاح"}
-  $("go").disabled=false;
+    const media=await upload($("files").files);
+    const body="### نص القصة\n\n"+s+"\n\n### كلمات البحث بالإنجليزية\n\n"+$("k").value.trim()+"\n\n### المصادر\n\n"+$("r").value.trim()+"\n\n### مجلد الوسائط\n\n"+media;
+    await call(API,{method:"POST",body:JSON.stringify({title:(now?"[الآن] ":"[قصة] ")+t,body})});
+    ["t","s","k","r","files","voice","music"].forEach(i=>$(i).value="");
+    $("msg").textContent=now?"بدأ الإنتاج، وينشر بعد دقائق":"أضيفت إلى الطابور";list();
+  }catch(e){$("msg").textContent="لم تُرسل القصة ("+e.message+")"}
+  $("go").disabled=$("now").disabled=false;
+}
+$("go").onclick=()=>send(false);$("now").onclick=()=>send(true);
+$("hot").onclick=async()=>{
+  const d=new Date(Date.now()-1728e5).toISOString().slice(0,10).replaceAll("-","/");
+  try{
+    const j=await (await fetch("https://wikimedia.org/api/rest_v1/metrics/pageviews/top/ar.wikipedia/all-access/"+d)).json();
+    $("ideas").replaceChildren(...j.items[0].articles.filter(a=>!a.article.includes(":")&&!a.article.includes("الصفحة_الرئيسية")).slice(0,15).map(a=>{
+      const x=document.createElement("a");x.textContent=a.article.replaceAll("_"," ");
+      x.href="https://ar.wikipedia.org/wiki/"+encodeURIComponent(a.article);x.target="_blank";x.style.display="block";return x}));
+  }catch(e){$("msg").textContent="تعذر جلب المواضيع"}
 };
 list();
 </script>
